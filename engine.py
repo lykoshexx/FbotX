@@ -127,6 +127,19 @@ class Engine:
                 fb.HISTORY_WINDOW["turns"] = max(0, int(json.load(f)["turns"]))
         except Exception:
             pass
+        try:                                 # what the bot remembered of the last conversation
+            with open(os.path.join(self.notes_dir, "history.json")) as f:
+                fb.HISTORY[:] = [(str(u), str(r)) for u, r in json.load(f)]
+            fb._trim_history()
+        except Exception:
+            pass
+
+    def save_history(self):
+        try:
+            with open(os.path.join(self.notes_dir, "history.json"), "w") as f:
+                json.dump([list(x) for x in self.fb.HISTORY], f)
+        except Exception:
+            pass
 
     COMMANDS = (":window", ":new", ":history", ":obs")
     HELP = ("Commands you can type in the chat:\n"
@@ -154,11 +167,13 @@ class Engine:
                     json.dump({"turns": self.fb.HISTORY_WINDOW["turns"]}, f)
             except OSError:
                 pass
+        self.save_history()
         return buf.getvalue().strip()
 
     def new_chat(self):
         if self.fb:
             del self.fb.HISTORY[:]
+            self.save_history()
 
     def reply(self, user, on_text=None):
         """One chat turn. on_text(text_so_far) is called while the reply is being written."""
@@ -174,4 +189,5 @@ class Engine:
             if m:
                 fb.HISTORY.append((user, " ".join(m.group(1).split())))
                 fb._trim_history()
+                self.save_history()
         return current_reply(cap.buf), tool_used(cap.buf)
