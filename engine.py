@@ -122,6 +122,39 @@ class Engine:
             raise RuntimeError("model.npz not found in " + self.dir)
         fb.to_float32(gpt)                   # inference only: half the memory, faster
         self.fb, self.ft, self.tok, self.gpt = fb, ft, tok, gpt
+        try:                                 # the context window you last chose (:window N)
+            with open(os.path.join(self.notes_dir, "window.json")) as f:
+                fb.HISTORY_WINDOW["turns"] = max(0, int(json.load(f)["turns"]))
+        except Exception:
+            pass
+
+    COMMANDS = (":window", ":new", ":history", ":obs")
+    HELP = ("Commands you can type in the chat:\n"
+            ":window N  - how many of the last exchanges the bot remembers (0 = no limit)\n"
+            ":window    - show the current window\n"
+            ":new       - forget the conversation\n"
+            ":history   - show the conversation so far\n"
+            ":obs text  - set what the bot sees (:obs off clears it)")
+
+    def command(self, line):
+        """Run a chat command (the same ones fbot7 has in the terminal). Returns the text to show."""
+        line = line.strip()
+        cmd = line.split(maxsplit=1)[0].lower()
+        if cmd == ":help":
+            return self.HELP
+        if cmd not in self.COMMANDS:
+            return "I do not know that command.\n" + self.HELP
+        line = cmd + line[len(cmd):]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.fb.handle_command(line, self.tok, [], "", self.gpt, None, {})
+        if cmd == ":window":
+            try:
+                with open(os.path.join(self.notes_dir, "window.json"), "w") as f:
+                    json.dump({"turns": self.fb.HISTORY_WINDOW["turns"]}, f)
+            except OSError:
+                pass
+        return buf.getvalue().strip()
 
     def new_chat(self):
         if self.fb:
