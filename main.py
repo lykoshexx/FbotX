@@ -1,4 +1,5 @@
 """fbotx -- the fbot7 chat bot as an Android app (Kivy).  Needs: kivy, numpy."""
+import json
 import os
 import sys
 import threading
@@ -28,23 +29,29 @@ DIM = (0.65, 0.68, 0.72, 1)
 
 
 class Bubble(Label):
-    """A chat bubble that sizes itself to its text."""
+    """A chat bubble that is exactly as big as its text."""
 
     def __init__(self, text, colour, **kw):
-        super().__init__(text=text, color=TEXT, font_size=sp(16), halign="left", valign="middle",
+        super().__init__(text=text, color=TEXT, font_size=sp(16), halign="left", valign="top",
                          size_hint=(None, None), **kw)
-        self.colour = colour
         self.pad = dp(12)
         self.max_w = Window.width * 0.78
-        self.text_size = (self.max_w - 2 * self.pad, None)
-        self.bind(texture_size=self._fit, pos=self._draw, size=self._draw)
         with self.canvas.before:
-            self._c = Color(*colour)
+            Color(*colour)
             self._r = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
+        self.bind(pos=self._draw, size=self._draw, text=self._relayout)
+        self._relayout()
 
-    def _fit(self, *_):
+    def _relayout(self, *_):
+        inner = self.max_w - 2 * self.pad
+        self.text_size = (None, None)            # first: how wide is the text on one line?
+        self.texture_update()
         w, h = self.texture_size
-        self.size = (min(w, self.max_w - 2 * self.pad) + 2 * self.pad, h + 2 * self.pad)
+        if w > inner:                            # too wide: wrap it at the maximum width
+            self.text_size = (inner, None)
+            self.texture_update()
+            w, h = self.texture_size
+        self.size = (w + 2 * self.pad, h + 2 * self.pad)
 
     def _draw(self, *_):
         self._r.pos, self._r.size = self.pos, self.size
@@ -74,6 +81,7 @@ class FbotxApp(App):
         Window.softinput_mode = "below_target"
         self.engine = None
         self.busy = True
+        self.transcript = []                 # [[mine, text], ...] kept in chat.json
 
         root = BoxLayout(orientation="vertical", padding=(0, dp(24), 0, 0))
 
@@ -96,12 +104,13 @@ class FbotxApp(App):
                             font_size=sp(13), color=DIM)
         root.add_widget(self.status)
 
-        bar = BoxLayout(size_hint_y=None, height=dp(52), padding=dp(6), spacing=dp(6))
+        bar = BoxLayout(size_hint_y=None, height=dp(56), padding=dp(6), spacing=dp(6))
         self.box = TextInput(multiline=False, hint_text="Type a message", font_size=sp(16),
+                             background_normal="", background_active="",
                              background_color=(0.16, 0.18, 0.22, 1), foreground_color=TEXT,
-                             hint_text_color=DIM, cursor_color=TEXT, padding=(dp(12), dp(14)),
-                             write_tab=False)
-        self.box.bind(on_text_validate=self.send)
+                             hint_text_color=DIM, cursor_color=TEXT,
+                             padding=[dp(12), dp(10), dp(12), dp(10)], write_tab=False)
+        self.box.bind(on_text_validate=self.send, size=self._pad_box)
         self.send_btn = Button(text="Send", size_hint=(None, 1), width=dp(80), background_normal="",
                                background_color=USER_BUBBLE, color=TEXT)
         self.send_btn.bind(on_release=self.send)
@@ -109,6 +118,11 @@ class FbotxApp(App):
         bar.add_widget(self.send_btn)
         root.add_widget(bar)
         return root
+
+    def _pad_box(self, *_):
+        """Centre the one line of text vertically inside the box."""
+        p = max(dp(4), (self.box.height - self.box.line_height) / 2)
+        self.box.padding = [dp(12), p, dp(12), p]
 
     def on_start(self):
         threading.Thread(target=self._load, daemon=True).start()
@@ -125,10 +139,33 @@ class FbotxApp(App):
             err = traceback.format_exc()
             Clock.schedule_once(lambda dt: self._fail(err))
 
+    def _chat_path(self):
+        return os.path.join(self.user_data_dir, "chat.json")
+
+    def _save_chat(self):
+        try:
+            with open(self._chat_path(), "w", encoding="utf-8") as f:
+                json.dump(self.transcript[-200:], f)
+        except Exception:
+            pass
+
+    def _remember(self, mine, text):
+        self.transcript.append([bool(mine), text])
+        self._save_chat()
+
     def _ready(self):
         self.busy = False
         self.status.text = ""
-        self._add("Hi! I'm fbotx. Ask me something. Type :help to see the commands, for example :window 5 to change how much I remember.", mine=False)
+        try:
+            with open(self._chat_path(), encoding="utf-8") as f:
+                self.transcript = [[bool(a), str(b)] for a, b in json.load(f)][-200:]
+        except Exception:
+            self.transcript = []
+        if self.transcript:
+            for mine, text in self.transcript[-100:]:
+                self._add(text, mine=mine)
+        else:
+            self._add("Hi! I'm fbotx. Ask me something.", mine=False)
         self.box.focus = True
 
     def _fail(self, err):
@@ -142,7 +179,7 @@ class FbotxApp(App):
                 Clock.schedule_once(lambda dt, t=t: self._set(holder, t))
             Clock.schedule_once(lambda dt: self._start_bubble(holder))
             reply, _tool = self.engine.reply(text, on_text=on_text)
-            Clock.schedule_once(lambda dt: self._set(holder, reply or "..."))
+            Clock.schedule_once(lambda dt: self._finish(holder, reply or "..."))
         except Exception:
             err = traceback.format_exc()
             Clock.schedule_once(lambda dt: self._set(holder, "Error:\n" + err[-600:]))
@@ -164,6 +201,10 @@ class FbotxApp(App):
             b.text = text
             Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
 
+    def _finish(self, holder, reply):
+        self._set(holder, reply)
+        self._remember(False, reply)
+
     def _done(self):
         self.busy = False
         self.status.text = ""
@@ -176,13 +217,17 @@ class FbotxApp(App):
             return
         self.box.text = ""
         if text.startswith(":"):                      # chat commands: :window 5, :new, :history, :obs ..., :help
+            out = self.engine.command(text)
             self._add(text, mine=True)
-            self._add(self.engine.command(text), mine=False)
+            self._add(out, mine=False)
+            self._remember(True, text)
+            self._remember(False, out)
             self.box.focus = True
             return
         self.busy = True
         self.status.text = "thinking..."
         self._add(text, mine=True)
+        self._remember(True, text)
         threading.Thread(target=self._reply, args=(text,), daemon=True).start()
 
     def new_chat(self, *_):
@@ -190,6 +235,8 @@ class FbotxApp(App):
             return
         self.engine.new_chat()
         self.log.clear_widgets()
+        self.transcript = []
+        self._save_chat()
         self._add("New chat. I forgot what we said.", mine=False)
 
     def on_pause(self):
