@@ -96,7 +96,9 @@ class FbotxApp(App):
 
         self.scroll = ScrollView(do_scroll_x=False)
         self.log = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(2), padding=(0, dp(6)))
-        self.log.bind(minimum_height=self.log.setter("height"))
+        self.log.bind(minimum_height=self._fit_log)
+        self.scroll.bind(height=self._fit_log)
+        self.log.add_widget(Widget())              # empty space on top: pushes the chat down to the text box
         self.scroll.add_widget(self.log)
         root.add_widget(self.scroll)
 
@@ -118,6 +120,10 @@ class FbotxApp(App):
         bar.add_widget(self.send_btn)
         root.add_widget(bar)
         return root
+
+    def _fit_log(self, *_):
+        """The chat is at least as tall as the screen area, so short chats sit at the bottom."""
+        self.log.height = max(self.log.minimum_height, self.scroll.height)
 
     def _pad_box(self, *_):
         """Centre the one line of text vertically inside the box."""
@@ -235,6 +241,7 @@ class FbotxApp(App):
             return
         self.engine.new_chat()
         self.log.clear_widgets()
+        self.log.add_widget(Widget())
         self.transcript = []
         self._save_chat()
         self._add("New chat. I forgot what we said.", mine=False)
