@@ -128,7 +128,7 @@ class FbotxApp(App):
     def _ready(self):
         self.busy = False
         self.status.text = ""
-        self._add("Hi! I'm fbotx. Ask me something.", mine=False)
+        self._add("Hi! I'm fbotx. Ask me something. Type :help to see the commands, for example :window 5 to change how much I remember.", mine=False)
         self.box.focus = True
 
     def _fail(self, err):
@@ -175,6 +175,11 @@ class FbotxApp(App):
             self.box.focus = True
             return
         self.box.text = ""
+        if text.startswith(":"):                      # chat commands: :window 5, :new, :history, :obs ..., :help
+            self._add(text, mine=True)
+            self._add(self.engine.command(text), mine=False)
+            self.box.focus = True
+            return
         self.busy = True
         self.status.text = "thinking..."
         self._add(text, mine=True)
